@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "567646705783",
+    "project_id": "nhatropro-87cfd",
+    "storage_bucket": "nhatropro-87cfd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:567646705783:android:bc6dcf1f76bdd5b5614e72",
+        "android_client_info": {
+          "package_name": "com.example.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCCIiMVChH3KyqIZe2u_KE-XLjZ3q921-k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
