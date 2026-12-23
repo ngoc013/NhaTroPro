@@ -3,68 +3,79 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from app.core.config import settings
+
 
 class AppError(Exception):
     def __init__(
-            self,
-            code: str,
-            message:str,
-            status_code:int,
-            details:object | None = None
-
-    ):
-        self.code = code
-        self.message = message
-        self.status_code= status_code
-        self.details = details
-
-def _error_response(
-        status_code: int,
+        self,
         code: str,
         message: str,
+        status_code: int,
         details: object | None = None,
+    ):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.details = details
+
+
+def _error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    details: object | None = None,
 ) -> JSONResponse:
     return JSONResponse(
-        status_code = status_code,
+        status_code=status_code,
         content={
-            "error":{
-                "code":code,
-                "message":message,
-                "details":details
+            "error": {
+                "code": code,
+                "message": message,
+                "details": details,
             }
-        }
+        },
     )
 
-def register_exception_handlers(app:FastAPI) -> None:
 
+def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
-    async def app_error_handler(_:Request, exc: AppError)->JSONResponse:
-        return _error_response(exc.status_code,exc.code,exc.message,exc.details)
+    async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
+        return _error_response(
+            exc.status_code,
+            exc.code,
+            exc.message,
+            exc.details,
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(
-        _:Request, exc: StarletteHTTPException
-    )->JSONResponse:
-        code_map ={
-            400:"Bad request",
-            401:"Unauthorized",
-            403:"Forbidden",
-            404:"Not found",
-            405:"Method not allowed",
-            409:"Conflict"
+        _: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        code_map = {
+            400: "BAD_REQUEST",
+            401: "UNAUTHORIZED",
+            403: "FORBIDDEN",
+            404: "NOT_FOUND",
+            405: "METHOD_NOT_ALLOWED",
+            409: "CONFLICT",
         }
-        code=code_map.get(exc.status_code,f"HTTP_{exc.status_code}" )
-        message = exc.detail if isinstance(exc.detail,str) else "Yêu cầu không hợp lệ"
-        return _error_response(exc.status_code,code,message,exc.detail)
+        code = code_map.get(exc.status_code, f"HTTP_{exc.status_code}")
+        message = (
+            exc.detail if isinstance(exc.detail, str) else "Yêu cầu không hợp lệ"
+        )
+        details = exc.detail if isinstance(exc.detail, (dict, list)) else None
+        return _error_response(exc.status_code, code, message, details)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
-        _:Request, exc: RequestValidationError
-    )->JSONResponse:
+        _: Request, exc: RequestValidationError
+    ) -> JSONResponse:
         details = [
             {
-                "field":".".join(str(part) for part in err["loc"]),
+                "field": ".".join(str(part) for part in err["loc"]),
                 "message": err["msg"],
                 "type": err["type"],
             }
@@ -72,10 +83,11 @@ def register_exception_handlers(app:FastAPI) -> None:
         ]
         return _error_response(
             422,
-            "Validation_error",
+            "VALIDATION_ERROR",
             "Dữ liệu không hợp lệ",
             details,
         )
+
     @app.exception_handler(IntegrityError)
     async def integrity_error_handler(_: Request, exc: IntegrityError) -> JSONResponse:
         orig_msg = str(exc.orig) if exc.orig else str(exc)
