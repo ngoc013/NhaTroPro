@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "567646705783",
+    "project_id": "nhatropro-87cfd",
+    "storage_bucket": "nhatropro-87cfd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:567646705783:android:bc6dcf1f76bdd5b5614e72",
+        "android_client_info": {
+          "package_name": "com.example.mobile"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "567646705783-8sqvb3acu0utnfgrfg8tip6l8a60ukhq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.mobile",
+            "certificate_hash": "058380f018beaeab4a4227e84ef96c7d34e334f3"
+          }
+        },
+        {
+          "client_id": "567646705783-nm49r2970dg0fsghrvcsuj8r0agakg8m.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.mobile",
+            "certificate_hash": "7d63cba708f8e62bad0bf25b7cfcbfec464da839"
+          }
+        },
+        {
+          "client_id": "567646705783-87b5m2ubs5g8nneb93kkff47loj0ah7v.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCCIiMVChH3KyqIZe2u_KE-XLjZ3q921-k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "567646705783-87b5m2ubs5g8nneb93kkff47loj0ah7v.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
