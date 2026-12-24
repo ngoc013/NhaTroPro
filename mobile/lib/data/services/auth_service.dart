@@ -10,7 +10,10 @@ class AuthService {
 
   Future<void> _initGoogle() async {
     if (_ready) return;
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(
+      serverClientId:
+          '567646705783-87b5m2ubs5g8nneb93kkff47loj0ah7v.apps.googleusercontent.com',
+    );
     _ready = true;
   }
 
@@ -21,8 +24,12 @@ class AuthService {
     }
     await _initGoogle();
     final account = await GoogleSignIn.instance.authenticate();
+    final idToken = account.authentication.idToken;
+    if (idToken == null || idToken.isEmpty) {
+      throw StateError('Google không trả về ID token');
+    }
     await _auth.signInWithCredential(
-      GoogleAuthProvider.credential(idToken: account.authentication.idToken),
+      GoogleAuthProvider.credential(idToken: idToken),
     );
   }
 

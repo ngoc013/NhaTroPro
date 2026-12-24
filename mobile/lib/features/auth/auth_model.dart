@@ -85,8 +85,11 @@ class AuthViewModel extends GetxController {
     } on GoogleSignInException catch (e) {
       debugPrint('Google: ${e.code} ${e.description}');
       if (e.code != GoogleSignInExceptionCode.canceled) {
-        _notify('Lỗi', 'Không đăng nhập được bằng Google');
+        _notify('Lỗi Google', e.description ?? 'Không đăng nhập được bằng Google');
       }
+    } on StateError catch (e) {
+      debugPrint('Google: ${e.message}');
+      _notify('Lỗi Google', e.message.toString());
     } on FirebaseAuthException catch (e) {
       debugPrint('Auth: ${e.code}');
       _notify('Lỗi', _firebaseMessage(e.code));
