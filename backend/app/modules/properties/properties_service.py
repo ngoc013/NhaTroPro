@@ -77,7 +77,7 @@ class PropertyService:
                 )
     
                 update_data = payload.model_dump(exclude_unset = True)
-                for filed, value in update_data.items():
+                for field, value in update_data.items():
                     setattr(prop,field,value)
                 await self.db.commit()
                 await self.db.refresh(prop)
