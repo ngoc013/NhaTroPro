@@ -30,6 +30,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def create_access_token(
     subject: str,
     role: str,
+    token_version: int = 0,
     expires_delta: timedelta | None = None,
 ) -> str:
     expire = datetime.now(timezone.utc) + (
@@ -39,6 +40,7 @@ def create_access_token(
     payload: dict[str, Any] = {
         "sub": subject,
         "role": role,
+        "ver": token_version,
         "exp": expire,
     }
     return jwt.encode(
@@ -76,22 +78,34 @@ def get_current_user(
 
     payload = decode_access_token(credentials.credentials)
     user_id = payload.get("sub")
-    if not user_id:
+    token_ver = payload.get("ver")
+    if not user_id or token_ver is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Payload token thiếu sub",
+            detail="Payload token thiếu sub hoặc ver",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user = db.query(User).filter(User.uid == user_id).first()
+    user = (
+        db.query(User)
+        .filter(User.uid == user_id, User.deleted_at.is_(None))
+        .first()
+    )
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Người dùng không tồn tại",
+            detail="Người dùng không tồn tại hoặc đã bị xóa",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if getattr(user, "is_active", True) is False:
+    if user.token_version != token_ver:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token đã bị thu hồi",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if user.status is False:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tài khoản đã bị vô hiệu hóa",

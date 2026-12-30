@@ -17,5 +17,5 @@ class Property(Base):
     pro_name: Mapped[str] = mapped_column(String(255), nullable=False)
     address: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    owner = relationship("User", back_populates="properties")
-    rooms = relationship("Room", back_populates="property", cascade="all, delete-orphan")
+    ##owner = relationship("User", back_populates="properties")
+    ##rooms = relationship("Room", back_populates="property", cascade="all, delete-orphan")

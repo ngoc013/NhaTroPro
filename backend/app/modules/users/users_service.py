@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import HTTPException, status
+from passlib.exc import UnknownHashError
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -27,6 +28,20 @@ def _normalize_sdt(sdt: str | None) -> str | None:
         return None
     cleaned = sdt.strip()
     return cleaned or None
+
+
+def _normalize_user_name(user_name: str | None) -> str | None:
+    if user_name is None:
+        return None
+    cleaned = user_name.strip()
+    return cleaned or None
+
+
+def _safe_verify_password(plain_password: str, hashed_password: str) -> bool:
+    try:
+        return verify_password(plain_password, hashed_password)
+    except UnknownHashError:
+        return False
 
 
 def get_user_by_uid(
@@ -82,11 +97,12 @@ def list_users(
     return list(db.execute(stmt).scalars().all())
 
 
-def _ensure_unique_contacts(
+def _ensure_unique_user_fields(
     db: Session,
     *,
     email: str | None,
     sdt: str | None,
+    user_name: str | None,
     exclude_uid: str | None = None,
 ) -> None:
     if email:
@@ -115,10 +131,24 @@ def _ensure_unique_contacts(
                 detail="Số điện thoại đã được sử dụng",
             )
 
+    if user_name:
+        stmt = select(User.uid).where(
+            User.user_name == user_name,
+            User.deleted_at.is_(None),
+        )
+        if exclude_uid:
+            stmt = stmt.where(User.uid != exclude_uid)
+        if db.execute(stmt).first() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Tên người dùng đã được sử dụng",
+            )
+
 
 def create_user(db: Session, payload: UserCreate) -> User:
     email = _normalize_email(payload.email)
     sdt = _normalize_sdt(payload.sdt)
+    user_name = _normalize_user_name(payload.user_name)
 
     if not email and not sdt:
         raise HTTPException(
@@ -133,13 +163,18 @@ def create_user(db: Session, payload: UserCreate) -> User:
             detail="Vai trò chỉ được là owner hoặc tenant",
         )
 
-    _ensure_unique_contacts(db, email=email, sdt=sdt)
+    _ensure_unique_user_fields(
+        db,
+        email=email,
+        sdt=sdt,
+        user_name=user_name,
+    )
 
     user = User(
         uid=str(uuid4()),
         email=email,
         sdt=sdt,
-        user_name=payload.user_name.strip() if payload.user_name else None,
+        user_name=user_name,
         role=role,
         status=True,
         avatar_url=payload.avatar_url,
@@ -164,16 +199,10 @@ def create_user(db: Session, payload: UserCreate) -> User:
 
 def authenticate_user(db: Session, identifier: str, password: str) -> User:
     user = get_user_by_identifier(db, identifier)
-    if not user or not verify_password(password, user.password_hash):
+    if not user or not _safe_verify_password(password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Thông tin đăng nhập không chính xác",
-        )
-
-    if user.deleted_at is not None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Tài khoản không còn tồn tại",
         )
 
     if user.status is False:
@@ -188,11 +217,9 @@ def authenticate_user(db: Session, identifier: str, password: str) -> User:
 def login_user(db: Session, identifier: str, password: str) -> tuple[str, User]:
     user = authenticate_user(db, identifier, password)
     token = create_access_token(
-        data={
-            "sub": user.uid,
-            "role": user.role,
-            "ver": user.token_version,
-        }
+        subject=user.uid,
+        role=user.role,
+        token_version=user.token_version,
     )
     return token, user
 
@@ -210,28 +237,28 @@ def update_user(
         )
 
     data = payload.model_dump(exclude_unset=True)
-    data.pop("role", None)
-    data.pop("status", None)
 
     if "email" in data:
         data["email"] = _normalize_email(data["email"])
     if "sdt" in data:
         data["sdt"] = _normalize_sdt(data["sdt"])
-    if "user_name" in data and data["user_name"] is not None:
-        data["user_name"] = data["user_name"].strip()
+    if "user_name" in data:
+        data["user_name"] = _normalize_user_name(data["user_name"])
 
     next_email = data["email"] if "email" in data else user.email
     next_sdt = data["sdt"] if "sdt" in data else user.sdt
+    next_user_name = data["user_name"] if "user_name" in data else user.user_name
     if not next_email and not next_sdt:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Tài khoản phải có ít nhất email hoặc số điện thoại",
         )
 
-    _ensure_unique_contacts(
+    _ensure_unique_user_fields(
         db,
         email=next_email,
         sdt=next_sdt,
+        user_name=next_user_name,
         exclude_uid=user.uid,
     )
 
@@ -245,33 +272,44 @@ def update_user(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email hoặc số điện thoại đã tồn tại",
+            detail="Thông tin người dùng bị trùng hoặc không hợp lệ",
         ) from exc
 
     db.refresh(user)
     return user
 
 
-def set_user_status(db: Session, uid: str, active: bool) -> User:
-    user = get_user_by_uid(db, uid)
+def set_user_status(db: Session, uid: str, status_value: bool) -> User:
+    user = get_user_by_uid(db, uid, include_deleted=True)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy người dùng",
         )
 
-    if user.deleted_at is not None and active:
+    if user.deleted_at is not None and status_value:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Không thể kích hoạt tài khoản đã xóa",
         )
 
-    user.status = active
-    if not active:
+    if user.status == status_value:
+        return user
+
+    user.status = status_value
+    if not status_value:
         user.token_version += 1
 
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Không thể cập nhật trạng thái người dùng",
+        ) from exc
+
     db.refresh(user)
     return user
 
@@ -284,7 +322,7 @@ def change_password(db: Session, uid: str, payload: ChangePasswordRequest) -> Us
             detail="Không tìm thấy người dùng",
         )
 
-    if not verify_password(payload.old_password, user.password_hash):
+    if not _safe_verify_password(payload.old_password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mật khẩu hiện tại không đúng",
@@ -294,13 +332,21 @@ def change_password(db: Session, uid: str, payload: ChangePasswordRequest) -> Us
     user.token_version += 1
 
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Không thể đổi mật khẩu",
+        ) from exc
+
     db.refresh(user)
     return user
 
 
 def soft_delete_user(db: Session, uid: str) -> User:
-    user = get_user_by_uid(db, uid)
+    user = get_user_by_uid(db, uid, include_deleted=True)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -315,6 +361,14 @@ def soft_delete_user(db: Session, uid: str) -> User:
     user.token_version += 1
 
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Không thể xóa người dùng",
+        ) from exc
+
     db.refresh(user)
     return user
