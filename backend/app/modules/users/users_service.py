@@ -7,7 +7,12 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    hash_password,
+    verify_password,
+)
 from app.modules.users.users_model import User
 from app.modules.users.users_schemas import (
     ChangePasswordRequest,
@@ -222,6 +227,47 @@ def login_user(db: Session, identifier: str, password: str) -> tuple[str, User]:
         token_version=user.token_version,
     )
     return token, user
+
+
+def issue_access_token(user: User) -> str:
+    return create_access_token(
+        subject=user.uid,
+        role=user.role,
+        token_version=user.token_version,
+    )
+
+
+def issue_token_pair(user: User) -> tuple[str, str]:
+    access_token = issue_access_token(user)
+    refresh_token = create_refresh_token(
+        subject=user.uid,
+        token_version=user.token_version,
+    )
+    return access_token, refresh_token
+
+
+def revoke_all_sessions(db: Session, uid: str) -> User:
+    user = get_user_by_uid(db, uid)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy người dùng",
+        )
+
+    user.token_version += 1
+
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Không thể thu hồi phiên đăng nhập",
+        ) from exc
+
+    db.refresh(user)
+    return user
 
 
 def update_user(

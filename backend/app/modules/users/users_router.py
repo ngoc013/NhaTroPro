@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import decode_refresh_token, get_current_user
 from app.modules.users import users_service
 from app.modules.users.users_model import User
 from app.modules.users.users_schemas import (
@@ -18,6 +19,31 @@ auth = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 users_me = APIRouter(prefix="/api/v1/users", tags=["Users me"])
 tenants = APIRouter(prefix="/api/v1/tenants", tags=["Tenants"])
 
+REFRESH_COOKIE_NAME = "refresh_token"
+REFRESH_COOKIE_PATH = "/api/v1/auth"
+
+
+def _set_refresh_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+        path=REFRESH_COOKIE_PATH,
+    )
+
 
 def _require_owner(current_user: User) -> None:
     if current_user.role != "owner":
@@ -28,21 +54,91 @@ def _require_owner(current_user: User) -> None:
 
 
 @auth.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: TenantCreateRequest, db: Session = Depends(get_db)) -> TokenResponse:
+def register(
+    payload: TenantCreateRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
     user_payload = UserCreate(**payload.model_dump(), role="tenant")
     user = users_service.create_user(db, user_payload)
-    token, user = users_service.login_user(
-        db,
-        user.email or user.sdt,
-        payload.password,
-    )
-    return TokenResponse(access_token=token, user=user)
+    if user.status is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản đã bị khóa",
+        )
+    access_token, refresh_token = users_service.issue_token_pair(user)
+    _set_refresh_cookie(response, refresh_token)
+    return TokenResponse(access_token=access_token, user=user)
 
 
 @auth.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
-    token, user = users_service.login_user(db, payload.identifier, payload.password)
-    return TokenResponse(access_token=token, user=user)
+def login(
+    payload: LoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    user = users_service.authenticate_user(db, payload.identifier, payload.password)
+    access_token, refresh_token = users_service.issue_token_pair(user)
+    _set_refresh_cookie(response, refresh_token)
+    return TokenResponse(access_token=access_token, user=user)
+
+
+@auth.post("/refresh", response_model=TokenResponse)
+def refresh(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    if not raw_refresh:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Thiếu refresh token",
+        )
+
+    payload = decode_refresh_token(raw_refresh)
+    user_id = payload.get("sub")
+    token_ver = payload.get("ver")
+    if not user_id or token_ver is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token thiếu sub hoặc ver",
+        )
+
+    user = users_service.get_user_by_uid(db, str(user_id))
+    if not user or user.token_version != token_ver:
+        _clear_refresh_cookie(response)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token đã bị thu hồi",
+        )
+
+    if user.status is False:
+        _clear_refresh_cookie(response)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản đã bị vô hiệu hóa",
+        )
+
+    access_token = users_service.issue_access_token(user)
+    return TokenResponse(access_token=access_token, user=user)
+
+
+@auth.post("/logout")
+def logout(response: Response) -> dict[str, str]:
+    _clear_refresh_cookie(response)
+    return {"detail": "Đã đăng xuất"}
+
+
+@auth.post("/logout-all")
+def logout_all(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    users_service.revoke_all_sessions(db, current_user.uid)
+    _clear_refresh_cookie(response)
+    return {"detail": "Đã đăng xuất khỏi mọi thiết bị"}
 
 
 @users_me.get("/me", response_model=UserOut)
@@ -61,10 +157,13 @@ def update_me(
 
 @users_me.delete("/me", response_model=UserOut)
 def delete_me(
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> User:
-    return users_service.soft_delete_user(db, current_user.uid)
+    deleted = users_service.soft_delete_user(db, current_user.uid)
+    _clear_refresh_cookie(response)
+    return deleted
 
 
 @tenants.get("", response_model=list[UserOut])

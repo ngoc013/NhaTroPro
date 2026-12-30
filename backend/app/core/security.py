@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -20,6 +21,10 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
+    if not password:
+        raise ValueError("Không được để trống mật khẩu")
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Mật khẩu quá dài vui lòng nhập lại")
     return pwd_context.hash(password)
 
 
@@ -41,6 +46,7 @@ def create_access_token(
         "sub": subject,
         "role": role,
         "ver": token_version,
+        "type": "access",
         "exp": expire,
     }
     return jwt.encode(
@@ -50,18 +56,61 @@ def create_access_token(
     )
 
 
+def create_refresh_token(
+    subject: str,
+    token_version: int = 0,
+    expires_delta: timedelta | None = None,
+) -> str:
+    expire = datetime.now(timezone.utc) + (
+        expires_delta
+        or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    )
+    payload: dict[str, Any] = {
+        "sub": subject,
+        "ver": token_version,
+        "jti": str(uuid4()),
+        "type": "refresh",
+        "exp": expire,
+    }
+    return jwt.encode(
+        payload,
+        settings.refresh_secret_key,
+        algorithm=settings.ALGORITHM,
+    )
+
+
 def decode_access_token(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(
+        payload = jwt.decode(
             token,
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
         )
+        if payload.get("type") != "access":
+            raise JWTError("Invalid token type")
+        return payload
     except JWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token không hợp lệ hoặc đã hết hạn",
             headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+def decode_refresh_token(token: str) -> dict[str, Any]:
+    try:
+        payload = jwt.decode(
+            token,
+            settings.refresh_secret_key,
+            algorithms=[settings.ALGORITHM],
+        )
+        if payload.get("type") != "refresh":
+            raise JWTError("Invalid token type")
+        return payload
+    except JWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token không hợp lệ hoặc đã hết hạn",
         ) from exc
 
 

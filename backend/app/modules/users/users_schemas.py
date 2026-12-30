@@ -51,6 +51,7 @@ class UserOut(UserBase):
     role: UserRoleType
     status: bool
 
+
 class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
     email: EmailStr | None = None
@@ -62,7 +63,8 @@ class RegisterRequest(BaseModel):
         if not self.email and not self.sdt:
             raise ValueError("Cần nhập ít nhất email hoặc sdt")
         return self
-    
+
+
 class LoginRequest(BaseModel):
     identifier: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=1, max_length=255)
