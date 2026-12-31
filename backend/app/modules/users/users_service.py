@@ -49,6 +49,20 @@ def _safe_verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
+def _commit_user(db: Session, user: User, error_detail: str) -> User:
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=error_detail,
+        ) from exc
+    db.refresh(user)
+    return user
+
+
 def get_user_by_uid(
     db: Session,
     uid: str,
@@ -188,18 +202,7 @@ def create_user(db: Session, payload: UserCreate) -> User:
         deleted_at=None,
     )
 
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Thông tin người dùng bị trùng hoặc không hợp lệ",
-        ) from exc
-
-    db.refresh(user)
-    return user
+    return _commit_user(db, user, "Thông tin người dùng bị trùng hoặc không hợp lệ")
 
 
 def authenticate_user(db: Session, identifier: str, password: str) -> User:
@@ -219,16 +222,6 @@ def authenticate_user(db: Session, identifier: str, password: str) -> User:
     return user
 
 
-def login_user(db: Session, identifier: str, password: str) -> tuple[str, User]:
-    user = authenticate_user(db, identifier, password)
-    token = create_access_token(
-        subject=user.uid,
-        role=user.role,
-        token_version=user.token_version,
-    )
-    return token, user
-
-
 def issue_access_token(user: User) -> str:
     return create_access_token(
         subject=user.uid,
@@ -246,6 +239,12 @@ def issue_token_pair(user: User) -> tuple[str, str]:
     return access_token, refresh_token
 
 
+def login_user(db: Session, identifier: str, password: str) -> tuple[str, str, User]:
+    user = authenticate_user(db, identifier, password)
+    access_token, refresh_token = issue_token_pair(user)
+    return access_token, refresh_token, user
+
+
 def revoke_all_sessions(db: Session, uid: str) -> User:
     user = get_user_by_uid(db, uid)
     if not user:
@@ -255,19 +254,7 @@ def revoke_all_sessions(db: Session, uid: str) -> User:
         )
 
     user.token_version += 1
-
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Không thể thu hồi phiên đăng nhập",
-        ) from exc
-
-    db.refresh(user)
-    return user
+    return _commit_user(db, user, "Không thể thu hồi phiên đăng nhập")
 
 
 def update_user(
@@ -311,18 +298,7 @@ def update_user(
     for field, value in data.items():
         setattr(user, field, value)
 
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Thông tin người dùng bị trùng hoặc không hợp lệ",
-        ) from exc
-
-    db.refresh(user)
-    return user
+    return _commit_user(db, user, "Thông tin người dùng bị trùng hoặc không hợp lệ")
 
 
 def set_user_status(db: Session, uid: str, status_value: bool) -> User:
@@ -346,18 +322,7 @@ def set_user_status(db: Session, uid: str, status_value: bool) -> User:
     if not status_value:
         user.token_version += 1
 
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Không thể cập nhật trạng thái người dùng",
-        ) from exc
-
-    db.refresh(user)
-    return user
+    return _commit_user(db, user, "Không thể cập nhật trạng thái người dùng")
 
 
 def change_password(db: Session, uid: str, payload: ChangePasswordRequest) -> User:
@@ -376,19 +341,7 @@ def change_password(db: Session, uid: str, payload: ChangePasswordRequest) -> Us
 
     user.password_hash = hash_password(payload.new_password)
     user.token_version += 1
-
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Không thể đổi mật khẩu",
-        ) from exc
-
-    db.refresh(user)
-    return user
+    return _commit_user(db, user, "Không thể đổi mật khẩu")
 
 
 def soft_delete_user(db: Session, uid: str) -> User:
@@ -405,16 +358,4 @@ def soft_delete_user(db: Session, uid: str) -> User:
     user.deleted_at = datetime.now(timezone.utc)
     user.status = False
     user.token_version += 1
-
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Không thể xóa người dùng",
-        ) from exc
-
-    db.refresh(user)
-    return user
+    return _commit_user(db, user, "Không thể xóa người dùng")

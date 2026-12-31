@@ -114,6 +114,49 @@ def decode_refresh_token(token: str) -> dict[str, Any]:
         ) from exc
 
 
+def _extract_user_from_payload(
+    db: Session,
+    payload: dict[str, Any],
+    *,
+    unauthorized_headers: dict[str, str] | None = None,
+) -> User:
+    user_id = payload.get("sub")
+    token_ver = payload.get("ver")
+    if not user_id or isinstance(token_ver, bool) or not isinstance(token_ver, int):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Payload token thiếu sub hoặc ver hợp lệ",
+            headers=unauthorized_headers,
+        )
+
+    user = (
+        db.query(User)
+        .filter(User.uid == user_id, User.deleted_at.is_(None))
+        .first()
+    )
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Người dùng không tồn tại hoặc đã bị xóa",
+            headers=unauthorized_headers,
+        )
+
+    if user.token_version != token_ver:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token đã bị thu hồi",
+            headers=unauthorized_headers,
+        )
+
+    if user.status is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản đã bị vô hiệu hóa",
+        )
+
+    return user
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
@@ -126,38 +169,13 @@ def get_current_user(
         )
 
     payload = decode_access_token(credentials.credentials)
-    user_id = payload.get("sub")
-    token_ver = payload.get("ver")
-    if not user_id or token_ver is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Payload token thiếu sub hoặc ver",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    user = (
-        db.query(User)
-        .filter(User.uid == user_id, User.deleted_at.is_(None))
-        .first()
+    return _extract_user_from_payload(
+        db,
+        payload,
+        unauthorized_headers={"WWW-Authenticate": "Bearer"},
     )
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Người dùng không tồn tại hoặc đã bị xóa",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
-    if user.token_version != token_ver:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token đã bị thu hồi",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
-    if user.status is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản đã bị vô hiệu hóa",
-        )
-
-    return user
+def get_user_from_refresh_token(db: Session, refresh_token: str) -> User:
+    payload = decode_refresh_token(refresh_token)
+    return _extract_user_from_payload(db, payload)
