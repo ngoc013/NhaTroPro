@@ -113,7 +113,6 @@ def decode_refresh_token(token: str) -> dict[str, Any]:
             detail="Refresh token không hợp lệ hoặc đã hết hạn",
         ) from exc
 
-
 def _extract_user_from_payload(
     db: Session,
     payload: dict[str, Any],
