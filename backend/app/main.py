@@ -5,6 +5,7 @@ from app.core.database import Base, engine
 from app.modules.properties import properties_model 
 from app.modules.users import users_model  
 from app.modules.users.users_router import auth, tenants, users_me
+from app.modules.contract.router.contract_router import router
 
 Base.metadata.create_all(bind=engine)
 
@@ -20,4 +21,5 @@ app.add_middleware(
 
 app.include_router(auth)
 app.include_router(users_me)
+app.include_router(router)
 app.include_router(tenants)
