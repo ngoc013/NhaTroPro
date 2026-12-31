@@ -25,5 +25,5 @@ class Room(Base):
     max_occupants: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(255), nullable=False, server_default="available")
 
-    property = relationship("Property", back_populates="rooms")
-    contracts = relationship("Contract", back_populates="room")
+    ##property = relationship("Property", back_populates="rooms")
+    ##contracts = relationship("Contract", back_populates="room")
